@@ -15,6 +15,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `claude mcp remove` removed the server in one account only, and the next
   launch restored it from another. It now runs in every account.
 
+### Security
+- The MCP sync passed server definitions to `jq` as a command-line argument,
+  where other local processes could read them (`ps`) while it ran. A
+  definition can hold credentials in `env` or `headers`. They now go through
+  stdin.
+
 ## [0.3.1] - Unreleased
 
 ### Fixed

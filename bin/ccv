@@ -222,12 +222,15 @@ sync_shared_json() {
   printf '%s' "$_files" | while IFS= read -r _f; do
     [ -n "$_f" ] || continue
     _cur=$(jq -cS '.mcpServers // {}' "$_f" 2>/dev/null)
-    [ "$_cur" = "$_merged" ] || write_json "$_f" '.mcpServers = $m' --argjson m "$_merged"
+    # Server definitions can hold credentials (env, headers). They reach jq on
+    # stdin, never as an argument: arguments are visible in the process list.
+    [ "$_cur" = "$_merged" ] || printf '%s' "$_merged" | \
+      write_json "$_f" '.mcpServers = $m[0]' --slurpfile m /dev/stdin
     [ -n "$_merged_local" ] || continue
     _cur=$(jq -cS "$LOCAL_MCP" "$_f" 2>/dev/null)
-    [ "$_cur" = "$_merged_local" ] || write_json "$_f" \
-      '.projects = reduce ($m | to_entries[]) as $e (.projects // {}; .[$e.key] = ((.[$e.key] // {}) + {mcpServers: $e.value}))' \
-      --argjson m "$_merged_local"
+    [ "$_cur" = "$_merged_local" ] || printf '%s' "$_merged_local" | write_json "$_f" \
+      '.projects = reduce ($m[0] | to_entries[]) as $e (.projects // {}; .[$e.key] = ((.[$e.key] // {}) + {mcpServers: $e.value}))' \
+      --slurpfile m /dev/stdin
   done
   if [ "$_trusted" = "true" ] && [ -f "$_target" ]; then
     _has=$(jq -r --arg a "$_folder_l" '.projects[$a].hasTrustDialogAccepted // false' "$_target" 2>/dev/null)
