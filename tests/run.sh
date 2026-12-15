@@ -259,8 +259,35 @@ assert_equals "acc/terminal-pin" "$(lastlog)" "cfg=<unset> args="
 # MCP union (primary wins), folder trust carried over, new entries linked.
 jq '.mcpServers.b = {"type":"http","url":"https://b"} | .mcpServers.shared.url = "https://mine"' \
   "$A/.claude.json" > "$A/x" && mv "$A/x" "$A/.claude.json"
+# Local-scope servers: one project known to both accounts, one only to the extra account.
+R="$HOME/work/repo"; O="$HOME/onlyacc"
+jq --arg r "$R" '.projects[$r] = {"lastCost":1,"mcpServers":{"la":{"type":"http","url":"https://la"},"ls":{"type":"http","url":"https://primary"}}}' \
+  "$HOME/.claude.json" > "$HOME/x" && mv "$HOME/x" "$HOME/.claude.json"
+jq --arg r "$R" --arg o "$O" '.projects[$r] = {"mcpServers":{"lb":{"type":"http","url":"https://lb"},"ls":{"type":"http","url":"https://mine"}}}
+  | .projects[$o] = {"mcpServers":{"lc":{"type":"http","url":"https://lc"}}}' \
+  "$A/.claude.json" > "$A/x" && mv "$A/x" "$A/.claude.json"
+out=$("$CCV" doctor 2>&1)
+assert_contains "acc/doctor-local-mcp-drift" "$out" "project MCP servers differ (synced on next launch): 3"
 mkdir -p "$P/commands"
 (cd "$HOME/other" && "$CCV" launch >/dev/null 2>&1)
+for f in "$HOME/.claude.json" "$A/.claude.json"; do
+  assert_equals "acc/local-mcp-union-${f##"$HOME"/}" "$(jq -r --arg r "$R" '.projects[$r].mcpServers | keys | join(",")' "$f")" "la,lb,ls"
+  assert_equals "acc/local-mcp-primary-wins-${f##"$HOME"/}" "$(jq -r --arg r "$R" '.projects[$r].mcpServers.ls.url' "$f")" "https://primary"
+  assert_equals "acc/local-mcp-new-project-${f##"$HOME"/}" "$(jq -r --arg o "$O" '.projects[$o].mcpServers.lc.url' "$f")" "https://lc"
+done
+assert_equals "acc/local-mcp-keeps-project-state" "$(jq -r --arg r "$R" '.projects[$r].lastCost' "$HOME/.claude.json")" "1"
+assert_equals "acc/local-mcp-no-empty-entries" "$(jq -r --arg k "$HOME/other" '.projects[$k] | has("mcpServers")' "$HOME/.claude.json")" "false"
+out=$("$CCV" doctor 2>&1)
+case "$out" in *"MCP servers differ"*) bad "acc/doctor-no-drift-after-sync" "$out" ;; *) ok "acc/doctor-no-drift-after-sync" ;; esac
+before=$(cat "$HOME/.claude.json" "$A/.claude.json" | cksum)
+(cd "$HOME/other" && "$CCV" launch >/dev/null 2>&1)
+assert_equals "acc/sync-idempotent" "$(cat "$HOME/.claude.json" "$A/.claude.json" | cksum)" "$before"
+# mcp remove goes to every account (a union sync would bring the server back).
+: > "$FAKE_CLAUDE_LOG"
+out=$(cd "$HOME/other" && "$CCV" launch mcp remove la -s local 2>&1)
+assert_contains "acc/mcp-remove-primary" "$(cat "$FAKE_CLAUDE_LOG")" "cfg=<unset> args=mcp remove la -s local"
+assert_contains "acc/mcp-remove-account" "$(cat "$FAKE_CLAUDE_LOG")" "cfg=$A args=mcp remove la -s local"
+assert_equals "acc/mcp-remove-only-that" "$(grep -c . "$FAKE_CLAUDE_LOG")" "2"
 assert_equals "acc/mcp-union-primary" "$(jq -r '.mcpServers | keys | join(",")' "$HOME/.claude.json")" "a,b,shared"
 assert_equals "acc/mcp-union-account" "$(jq -r '.mcpServers | keys | join(",")' "$A/.claude.json")" "a,b,shared"
 assert_equals "acc/mcp-primary-wins" "$(jq -r '.mcpServers.shared.url' "$A/.claude.json")" "https://primary"
