@@ -182,9 +182,14 @@ seed_json() {
   chmod 600 "$_j"
 }
 
-# sync_shared_json <name> <folder>  ->  same user MCP servers in every account
-# (union by name, the primary wins on conflicts), and folder trust carried over
-# to the account being launched. Writes only files that actually differ.
+# jq: one account file -> {<project path>: {<server name>: <definition>}} for
+# every project that has local-scope MCP servers.
+LOCAL_MCP='(.projects // {}) | with_entries(select((.value.mcpServers? // {}) != {}) | .value |= .mcpServers)'
+
+# sync_shared_json <name> <folder>  ->  same MCP servers in every account, both
+# user scope and local scope of every project (union by name, the primary wins
+# on conflicts), and folder trust carried over to the account being launched.
+# Writes only files that actually differ.
 sync_shared_json() {
   _files=""
   _primary=$(acc_primary)
@@ -203,6 +208,10 @@ sync_shared_json() {
   set -f; _list=$(printf '%s' "$_files" | tr '\n' ' '); set +f
   # shellcheck disable=SC2086
   _merged=$(jq -cS -s '[.[] | .mcpServers // {}] | add' $_list 2>/dev/null) || return 0
+  # The primary is last in the list, so its definition wins per server name.
+  # shellcheck disable=SC2086
+  _merged_local=$(jq -cS -s "map($LOCAL_MCP) | reduce .[] as \$f ({}; reduce (\$f | to_entries[]) as \$e (.; .[\$e.key] = ((.[\$e.key] // {}) + \$e.value)))" \
+    $_list 2>/dev/null) || _merged_local=""
   _folder_l=$2
   _folder_p=$(acc_real "$2")
   # shellcheck disable=SC2086
@@ -213,7 +222,15 @@ sync_shared_json() {
   printf '%s' "$_files" | while IFS= read -r _f; do
     [ -n "$_f" ] || continue
     _cur=$(jq -cS '.mcpServers // {}' "$_f" 2>/dev/null)
-    [ "$_cur" = "$_merged" ] || write_json "$_f" '.mcpServers = $m' --argjson m "$_merged"
+    # Server definitions can hold credentials (env, headers). They reach jq on
+    # stdin, never as an argument: arguments are visible in the process list.
+    [ "$_cur" = "$_merged" ] || printf '%s' "$_merged" | \
+      write_json "$_f" '.mcpServers = $m[0]' --slurpfile m /dev/stdin
+    [ -n "$_merged_local" ] || continue
+    _cur=$(jq -cS "$LOCAL_MCP" "$_f" 2>/dev/null)
+    [ "$_cur" = "$_merged_local" ] || printf '%s' "$_merged_local" | write_json "$_f" \
+      '.projects = reduce ($m[0] | to_entries[]) as $e (.projects // {}; .[$e.key] = ((.[$e.key] // {}) + {mcpServers: $e.value}))' \
+      --slurpfile m /dev/stdin
   done
   if [ "$_trusted" = "true" ] && [ -f "$_target" ]; then
     _has=$(jq -r --arg a "$_folder_l" '.projects[$a].hasTrustDialogAccepted // false' "$_target" 2>/dev/null)
@@ -292,6 +309,20 @@ cmd_launch() {
     _acc=$CCV_ACCOUNT
   else
     _acc=$(acc_for_path "$PWD")
+  fi
+
+  # `claude mcp remove ...`: MCP servers are synced as a union, so a server
+  # removed in one account would come back from another on the next launch.
+  # Remove it in every account; succeed if any account had it.
+  if [ "${1:-}" = mcp ] && [ "${2:-}" = remove ]; then
+    _rc=1; _last=""
+    for _n in $(acc_names); do
+      if _out=$(run_claude_as "$_n" "$@" 2>&1); then
+        _rc=0; printf '[%s] %s\n' "$_n" "$_out"
+      else _last=$_out; fi
+    done
+    [ "$_rc" = 0 ] || printf '%s\n' "$_last" >&2
+    exit "$_rc"
   fi
 
   _over=$(auth_overrides)
@@ -642,6 +673,10 @@ cmd_doctor() {
       _drift=$(jq -r -n --slurpfile a "$_aj" --slurpfile b "$_pj" \
         '(($a[0].mcpServers // {}) | keys) as $x | (($b[0].mcpServers // {}) | keys) as $y | ($x - $y) + ($y - $x) | join(" ")')
       [ -n "$_drift" ] && say "  · MCP servers differ (synced on next launch): $_drift"
+      _ldrift=$(jq -r -n --slurpfile a "$_aj" --slurpfile b "$_pj" \
+        "def loc: $LOCAL_MCP | [to_entries[] | .key as \$p | .value | keys[] | \"\(\$p) \(.)\"];
+         (\$a[0] | loc) as \$x | (\$b[0] | loc) as \$y | ((\$x - \$y) + (\$y - \$x)) | length" 2>/dev/null)
+      [ "${_ldrift:-0}" = 0 ] || say "  · project MCP servers differ (synced on next launch): $_ldrift"
     fi
   done
   _over=$(auth_overrides)

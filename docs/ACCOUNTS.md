@@ -66,16 +66,23 @@ and a different Keychain entry, i.e. a fresh, logged-out profile.
 
 ### Shared parts of `.claude.json`
 
-`.claude.json` cannot be a symlink, but two of its parts must look the same in
+`.claude.json` cannot be a symlink, but three of its parts must look the same in
 every account:
 
 - `mcpServers` (user-scope MCP servers): union by name. If one name has
   different definitions, the primary wins and `ccv doctor` reports it.
+- `projects[<path>].mcpServers` (local-scope MCP servers, the ones
+  `claude mcp add` creates by default) for every project: the same union, per
+  project. A project keeps its MCP servers under any account, including an
+  account added later. The rest of a project's state is left alone.
 - Per-project trust (`projects[<path>].hasTrustDialogAccepted`) for the folder
   being launched, so a trusted folder is not asked about again.
 
 The launcher syncs these before starting Claude and writes only when something
-differs (atomic replace). OAuth tokens for remote MCP servers stay per account
+differs (atomic replace). Because the sync is a union, a server removed in one
+account would come back from another, so `claude mcp remove <server>` is run in
+every account. Removing a server by editing one `.claude.json` by hand does not
+last. OAuth tokens for remote MCP servers stay per account
 by design: each account authorizes its own.
 
 ### Everything else is shared
