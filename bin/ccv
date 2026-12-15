@@ -109,14 +109,16 @@ is_per_account() {
   case "$1" in
     .claude.json | .claude.json.* | .credentials.json | .credentials.json.* | \
     remote-settings.json* | policy-limits.json* | backups | "$MARKER" | \
-    .last-update-result.json | .cc-writes)
+    .last-update-result.json | .cc-writes | daemon | rm-guard | state)
       return 0 ;;
   esac
   return 1
 }
 
 # link_account <name>  ->  link every shareable primary entry into the account
-# directory. Idempotent; never replaces an existing file or directory.
+# directory. Idempotent; never replaces an existing file or directory. A
+# per-account entry that is still a link to the primary (made before the entry
+# became per-account) loses the link, never the data behind it.
 link_account() {
   _p=$(acc_dir "$(acc_primary)")
   _d=$(acc_dir "$1")
@@ -125,7 +127,10 @@ link_account() {
   for _e in "$_p"/* "$_p"/.[!.]* "$_p"/..?*; do
     [ -e "$_e" ] || [ -L "$_e" ] || continue
     _b=${_e##*/}
-    is_per_account "$_b" && continue
+    if is_per_account "$_b"; then
+      if [ -L "$_d/$_b" ] && [ "$(readlink "$_d/$_b")" = "$_p/$_b" ]; then rm -f "$_d/$_b"; fi
+      continue
+    fi
     [ -e "$_d/$_b" ] || [ -L "$_d/$_b" ] || ln -s "$_p/$_b" "$_d/$_b"
   done
 }

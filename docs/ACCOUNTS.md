@@ -58,6 +58,8 @@ So the official mechanism already gives per-account login. cc-vitamins adds
 | `.credentials.json` | Credential file (Keychain fallback / Linux). |
 | `remote-settings.json*` | Organization's server-managed settings. |
 | `policy-limits.json*` | Organization's policy limits. |
+| `backups`, `.last-update-result.json`, `.cc-writes` | Claude Code's own bookkeeping for that login. |
+| `daemon`, `rm-guard`, `state` | Claude Code's runtime folders: it creates one set per config directory. |
 
 The primary account keeps using `~/.claude.json`. That is why the launcher
 leaves `CLAUDE_CONFIG_DIR` **unset** for the primary account: setting it to
