@@ -195,6 +195,7 @@ SHELL=/bin/zsh; export SHELL
 HOME=$(cd "$HOME" && pwd -P); export HOME
 P="$HOME/.claude"
 mkdir -p "$P/skills/demo" "$P/projects" "$P/backups" "$HOME/work/repo" "$HOME/other"
+mkdir -p "$P/daemon" "$P/rm-guard" "$P/state"
 printf '{"model":"opus"}\n' > "$P/settings.json"
 printf 'secret\n' > "$P/.credentials.json"
 printf '{}\n' > "$P/remote-settings.json"
@@ -222,7 +223,7 @@ for e in skills projects settings.json; do
   if [ -L "$A/$e" ] && [ "$(readlink "$A/$e")" = "$P/$e" ]; then ok "acc/linked-$e"
   else bad "acc/linked-$e" "not a link to $P/$e"; fi
 done
-for e in .credentials.json remote-settings.json backups; do
+for e in .credentials.json remote-settings.json backups daemon rm-guard state; do
   if [ -e "$A/$e" ] || [ -L "$A/$e" ]; then bad "acc/private-$e" "$e must not be shared"
   else ok "acc/private-$e"; fi
 done
@@ -294,6 +295,21 @@ assert_equals "acc/mcp-primary-wins" "$(jq -r '.mcpServers.shared.url' "$A/.clau
 assert_equals "acc/trust-carried" "$(jq -r --arg k "$HOME/other" '.projects[$k].hasTrustDialogAccepted' "$A/.claude.json")" "true"
 if [ -L "$A/commands" ]; then ok "acc/new-entry-linked"; else bad "acc/new-entry-linked" "commands not linked"; fi
 assert_equals "acc/primary-login-kept" "$(jq -r '.oauthAccount.organizationType' "$HOME/.claude.json")" "claude_enterprise"
+
+# Claude Code's runtime folders: a link made by an older ccv is dropped (the
+# primary's data stays), the account's own folder is left alone.
+printf 'kept\n' > "$P/state/primary.json"
+ln -s "$P/state" "$A/state"
+mkdir -p "$A/daemon"; printf 'own\n' > "$A/daemon/own.json"
+(cd "$HOME/other" && "$CCV" launch >/dev/null 2>&1)
+if [ -L "$A/state" ] || [ -e "$A/state" ]; then bad "acc/runtime-link-dropped" "state is still linked"
+else ok "acc/runtime-link-dropped"; fi
+assert_equals "acc/runtime-primary-data-kept" "$(cat "$P/state/primary.json")" "kept"
+assert_equals "acc/runtime-own-dir-kept" "$(cat "$A/daemon/own.json")" "own"
+(cd "$HOME/other" && "$CCV" launch >/dev/null 2>&1)
+if [ -L "$A/state" ]; then bad "acc/runtime-not-relinked" "state linked again"; else ok "acc/runtime-not-relinked"; fi
+out=$("$CCV" doctor 2>&1)
+case "$out" in *"not shared"*) bad "acc/runtime-doctor-quiet" "$out" ;; *) ok "acc/runtime-doctor-quiet" ;; esac
 
 # Heal: Claude Code replaced shared files with copies (write-then-rename).
 rm -f "$A/settings.json"; cp "$P/settings.json" "$A/settings.json"
